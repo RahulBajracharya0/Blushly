@@ -95,7 +95,7 @@ function Chat({ session: { token, user }, save }) {
   }, [activeId, tick]);
 
   useEffect(() => { setEditing(null); setText(''); }, [activeId]);
-  useEffect(() => { end.current?.scrollIntoView(); }, [messages.length, activeId]);
+  useEffect(() => { end.current?.scrollIntoView(); }, [messages.length, activeId, typing]);
 
   async function send(e) {
     e.preventDefault();
@@ -122,6 +122,22 @@ function Chat({ session: { token, user }, save }) {
       setError('');
     } catch (err) { fail(err); }
   }
+  async function setPhoto(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const img = await createImageBitmap(file);
+      const side = Math.min(img.width, img.height);
+      const c = document.createElement('canvas');
+      c.width = c.height = 160;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, 160, 160);
+      g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+      const u = await api('/me', token, 'PUT', { photo: c.toDataURL('image/jpeg', 0.8) });
+      save({ token, user: u }); setNote('Photo updated');
+    } catch (err) { setNote(err.message); }
+  }
   async function saveProfile(e) {
     e.preventDefault();
     try {
@@ -135,7 +151,7 @@ function Chat({ session: { token, user }, save }) {
   const list = people.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) &&
     (tab === 'People' || (p.last && (filter === 'All' || (filter === 'Unread' ? p.unread > 0 : pins.includes(p._id))))));
   const go = t => { setTab(t); setNote(''); setQuery(''); setActive(null); };
-  const face = p => <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>;
+  const face = p => <span className="avatar">{p.photo ? <img src={p.photo} alt="" /> : p.name[0].toUpperCase()}{p.online && <i />}</span>;
   const togglePin = id => {
     const next = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
     setPins(next); localStorage.setItem('pins-' + user._id, JSON.stringify(next));
@@ -156,7 +172,7 @@ function Chat({ session: { token, user }, save }) {
           {tab === 'Messages' && <>
             <h2>Vibes nearby <small className="badge">{people.filter(p => p.online).length} active</small></h2>
             <div className="vibes">
-              <button onClick={() => go('You')}><span className="avatar you">You</span><b>Set vibe</b></button>
+              <button onClick={() => go('You')}><span className="avatar you">{user.photo ? <img src={user.photo} alt="" /> : 'You'}</span><b>Set vibe</b></button>
               {people.filter(p => p.online).map(p => <button key={p._id} onClick={() => open(p._id)}>{face(p)}<b>{p.name.split(' ')[0]}</b><small>{p.bio}</small></button>)}
             </div>
           </>}
@@ -179,6 +195,10 @@ function Chat({ session: { token, user }, save }) {
           </>}
           {tab === 'You' && <>
             <h2>Your profile</h2>
+            <div className="profile">
+              {face(user)}
+              <label className="attach">Change photo<input type="file" accept="image/*" hidden onChange={setPhoto} /></label>
+            </div>
             <form onSubmit={saveProfile}>
               <label>Name<input name="name" defaultValue={user.name} required maxLength="40" /></label>
               <label>Your vibe<input name="bio" defaultValue={user.bio} maxLength="160" placeholder="Matcha, free at 5…" /></label>
@@ -220,6 +240,7 @@ function Chat({ session: { token, user }, save }) {
                 </div>
               </Fragment>;
             })}
+            {typing === activeId && <div className="msg dots" aria-label="typing"><i /><i /><i /></div>}
             <div ref={end} />
           </section>
           {error && <p role="alert">{error}</p>}

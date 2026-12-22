@@ -16,6 +16,7 @@ const User = model('User', new Schema({
   password: { type: String, required: true, select: false },
   bio: { type: String, default: '', maxlength: 160 },
   avatar: { type: String, default: '🌸', maxlength: 8 },
+  photo: { type: String, default: '' },
 }));
 const Message = model('Message', new Schema({
   from: { type: Schema.Types.ObjectId, ref: 'User', index: true },
@@ -35,7 +36,7 @@ const wrap = fn => (req, res) => fn(req, res).catch(e => {
   console.error(e); res.status(500).json({ error: 'Something went wrong' });
 });
 const session = u => ({ token: jwt.sign({ id: u.id }, JWT_SECRET, { expiresIn: '7d' }),
-  user: { _id: u.id, name: u.name, email: u.email, bio: u.bio, avatar: u.avatar } });
+  user: { _id: u.id, name: u.name, email: u.email, bio: u.bio, avatar: u.avatar, photo: u.photo } });
 const auth = (req, res, next) => {
   try { req.uid = jwt.verify((req.headers.authorization || '').slice(7), JWT_SECRET).id; next(); }
   catch { res.status(401).json({ error: 'Please log in again' }); }
@@ -69,11 +70,18 @@ app.post('/api/login', wrap(async (req, res) => {
 app.put('/api/me', auth, wrap(async (req, res) => {
   const patch = {};
   for (const k of ['name', 'bio', 'avatar']) if (typeof req.body[k] === 'string') patch[k] = req.body[k].trim();
+  const { photo } = req.body;
+  if (photo !== undefined) {
+    if (!(typeof photo === 'string' && photo.length < 60000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(photo)))
+      return res.status(400).json({ error: 'That photo is too large or not supported' });
+    patch.photo = photo;
+  }
   const u = await User.findByIdAndUpdate(req.uid, patch, { new: true, runValidators: true });
+  io.emit('refresh');
   res.json(session(u).user);
 }));
 app.get('/api/users', auth, wrap(async (req, res) => {
-  const users = await User.find({ _id: { $ne: req.uid } }).select('name bio avatar').lean();
+  const users = await User.find({ _id: { $ne: req.uid } }).select('name bio photo').lean();
   const list = await Promise.all(users.map(async u => ({
     ...u,
     online: io.sockets.adapter.rooms.has(String(u._id)),
