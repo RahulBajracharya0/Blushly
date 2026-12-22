@@ -47,11 +47,21 @@ app.post('/api/register', wrap(async (req, res) => {
     return res.status(409).json({ error: 'That email is already registered' });
   res.json(session(await User.create({ name: name.trim().slice(0, 40), email, password: await bcrypt.hash(password, 10) })));
 }));
+// Block an address for 15 minutes after 5 wrong passwords for one email
+const fails = new Map();
+const WINDOW = 15 * 60 * 1000;
 app.post('/api/login', wrap(async (req, res) => {
   const { email, password } = req.body;
+  const key = req.ip + ' ' + String(email).trim().toLowerCase();
+  let f = fails.get(key);
+  if (!f || Date.now() - f.since > WINDOW) f = { count: 0, since: Date.now() };
+  if (f.count >= 5) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+  f.count++; // counted before the password check, so parallel guesses count too
+  fails.set(key, f);
   const u = await User.findOne({ email: String(email).trim().toLowerCase() }).select('+password');
   if (!u || !(await bcrypt.compare(String(password), u.password)))
     return res.status(401).json({ error: 'Wrong email or password' });
+  fails.delete(key);
   res.json(session(u));
 }));
 app.put('/api/me', auth, wrap(async (req, res) => {
