@@ -193,21 +193,8 @@ function Chat({ session: { token, user }, save }) {
               {!list.length && <p className="empty">{tab === 'People' ? 'No one found' : 'No chats here. Tap New chat.'}</p>}
             </div>
           </>}
-          {tab === 'You' && <>
-            <h2>Your profile</h2>
-            <div className="profile">
-              {face(user)}
-              <label className="attach">Change photo<input type="file" accept="image/*" hidden onChange={setPhoto} /></label>
-            </div>
-            <form onSubmit={saveProfile}>
-              <label>Name<input name="name" defaultValue={user.name} required maxLength="40" /></label>
-              <label>Your vibe<input name="bio" defaultValue={user.bio} maxLength="160" placeholder="Matcha, free at 5…" /></label>
-              <button className="primary">Save</button>
-              <p>{note}</p>
-            </form>
-            <button onClick={() => { localStorage.setItem('theme', dark ? 'light' : 'dark'); setDark(!dark); }}>{dark ? 'Use light theme' : 'Use dark theme'}</button>
-            <button onClick={() => save(null)}>Log out</button>
-          </>}
+          {tab === 'You' && <Profile user={user} note={note} dark={dark} setPhoto={setPhoto} saveProfile={saveProfile}
+            toggle={() => { localStorage.setItem('theme', dark ? 'light' : 'dark'); setDark(!dark); }} logout={() => save(null)} />}
         </div>
         {tab === 'Messages' && <button className="primary fab" onClick={() => go('People')}>New chat</button>}
         <nav>
@@ -256,4 +243,38 @@ function Chat({ session: { token, user }, save }) {
       </main>
     </div>
   );
+}
+
+function Profile({ user, note, dark, setPhoto, saveProfile, toggle, logout }) {
+  const [name, setName] = useState(user.name);
+  const [bio, setBio] = useState(user.bio || '');
+  const changed = name !== user.name || bio !== (user.bio || '');
+  return <>
+    <div className="hero">
+      <div className="cover" />
+      <label className="photo">
+        <span className="avatar">{user.photo ? <img src={user.photo} alt="Your photo" /> : user.name[0].toUpperCase()}</span>
+        <span className="change">Change photo</span>
+        <input type="file" accept="image/*" className="hide" onChange={setPhoto} />
+      </label>
+      <h2>{name || 'Your name'}</h2>
+      <p>{bio || 'Add a vibe so friends know what you are up to'}</p>
+      <small>{user.email}</small>
+    </div>
+    <form className="panel" onSubmit={saveProfile}>
+      <label>Name<input name="name" value={name} onChange={e => setName(e.target.value)} required maxLength="40" /></label>
+      <label>Your vibe<input name="bio" value={bio} onChange={e => setBio(e.target.value)} maxLength="160" placeholder="What are you up to?" /></label>
+      <small className="count">{bio.length}/160</small>
+      <div className="presets">
+        {['Free to chat', 'Busy right now', 'Studying', 'At work', 'Listening to music'].map(v =>
+          <button type="button" key={v} className={bio === v ? 'on' : ''} onClick={() => setBio(v)}>{v}</button>)}
+      </div>
+      <button className="primary" disabled={!changed}>Save changes</button>
+      {note && <p role="status">{note}</p>}
+    </form>
+    <div className="panel">
+      <button type="button" className="setting" role="switch" aria-checked={dark} onClick={toggle}>Dark mode<span className="switch" /></button>
+      <button type="button" className="setting danger" onClick={logout}>Log out</button>
+    </div>
+  </>;
 }
