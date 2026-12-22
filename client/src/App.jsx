@@ -12,13 +12,15 @@ async function api(path, token, method = 'GET', body) {
   return data;
 }
 
-const ICONS = {
-  Chats: 'M4 5h16v11H9l-5 4z',
-  People: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6',
-  Profile: 'M3 4h18v16H3zM9 12a2 2 0 100-4 2 2 0 000 4zM6 16h6M15 10h3M15 14h3',
-  Settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+
+const paths = {
+  Messages: 'M4 5h16v11H9l-5 4z',
+  People: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a7 7 0 0 1 14 0M17 4a4 4 0 0 1 0 7M18 15a7 7 0 0 1 4 6',
+  You: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  New: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
+  Pin: 'M8 3h8l-1 7 3 4H6l3-4zM12 14v7',
 };
-const Icon = ({ name }) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
+const Icon = ({ name }) => <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>;
 
 export default function App() {
   const [session, setSession] = useState(() => JSON.parse(localStorage.getItem('blushly') || 'null'));
@@ -35,7 +37,7 @@ function Auth({ save }) {
     catch (err) { setError(err.message); }
   }
   return (
-    <form className="card" onSubmit={submit}>
+    <form className="app card" onSubmit={submit}>
       <h1>Blushly</h1><p>Sign in to your messages</p>
       {isNew && <input name="name" placeholder="Your name" required />}
       <input name="email" type="email" placeholder="you@example.com" required />
@@ -57,12 +59,11 @@ function Chat({ session: { token, user }, save }) {
   const [editing, setEditing] = useState(null);
   const [query, setQuery] = useState('');
   const [typing, setTyping] = useState(null);
-  const [tab, setTab] = useState('Chats');
+  const [tab, setTab] = useState('Messages');
   const [note, setNote] = useState('');
   const [filter, setFilter] = useState('All');
   const [pins, setPins] = useState(() => JSON.parse(localStorage.getItem('pins-' + user._id) || '[]'));
-  const [accent, setAccent] = useState(() => localStorage.getItem('accent') || '#7c5cff');
-  const [dark, setDark] = useState(true);
+  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
   const socket = useRef(); const end = useRef(); const timer = useRef();
@@ -131,7 +132,10 @@ function Chat({ session: { token, user }, save }) {
 
   const open = id => { setMessages([]); setText(''); setError(''); setActive(id); };
   const unread = people.reduce((n, p) => n + p.unread, 0);
-  const list = people.filter(p => (tab === 'People' || p.last) && p.name.toLowerCase().includes(query.toLowerCase()) && (tab !== 'Chats' || filter === 'All' || p.unread > 0));
+  const list = people.filter(p => p.name.toLowerCase().includes(query.toLowerCase()) &&
+    (tab === 'People' || (p.last && (filter === 'All' || (filter === 'Unread' ? p.unread > 0 : pins.includes(p._id))))));
+  const go = t => { setTab(t); setNote(''); setQuery(''); setActive(null); };
+  const face = p => <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>;
   const togglePin = id => {
     const next = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
     setPins(next); localStorage.setItem('pins-' + user._id, JSON.stringify(next));
@@ -142,58 +146,53 @@ function Chat({ session: { token, user }, save }) {
   const day = d => new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
   return (
-    <div style={{ '--accent': accent }} className={`app ${dark ? '' : 'light'} ${activeId ? 'open' : ''}`}>
-      <nav className="tabs">
-        <strong>B</strong>
-        {['Chats', 'People', 'Profile', 'Settings'].map(t => (
-          <button key={t} className={t === tab ? 'on' : ''} onClick={() => { setTab(t); setNote(''); setQuery(''); setActive(null); }}>
-            <Icon name={t} /><span>{t}</span>{t === 'Chats' && unread > 0 && <em>{unread}</em>}
-          </button>
-        ))}
-      </nav>
+    <div className={`app ${dark ? 'dark' : ''} ${activeId ? 'open' : ''}`}>
       <aside>
-        <h2>{tab === 'Chats' ? 'Blushly' : tab}</h2>
-        {(tab === 'Chats' || tab === 'People') && <>
-          <input placeholder="Search" value={query} onChange={e => setQuery(e.target.value)} />
-          {tab === 'Chats' && <>
-            {people.some(p => pins.includes(p._id)) && <div className="pins">
-              {people.filter(p => pins.includes(p._id)).map(p => (
-                <button key={p._id} onClick={() => open(p._id)}>
-                  <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>{p.name.split(' ')[0]}
-                </button>
-              ))}
-            </div>}
-            <div className="chips">
-              {['All', 'Unread'].map(f => <button key={f} className={f === filter ? 'on' : ''} onClick={() => setFilter(f)}>{f}</button>)}
+        <div className="top">
+          <h1>Blushly</h1>
+          <button className="round" aria-label="New chat" onClick={() => go('People')}><Icon name="New" /></button>
+        </div>
+        <div className="scroll">
+          {tab === 'Messages' && <>
+            <h2>Vibes nearby <small className="badge">{people.filter(p => p.online).length} active</small></h2>
+            <div className="vibes">
+              <button onClick={() => go('You')}><span className="avatar you">You</span><b>Set vibe</b></button>
+              {people.filter(p => p.online).map(p => <button key={p._id} onClick={() => open(p._id)}>{face(p)}<b>{p.name.split(' ')[0]}</b><small>{p.bio}</small></button>)}
             </div>
           </>}
-          <div className="list">
-            {list.map(p => (
-              <button key={p._id} className={p._id === activeId ? 'row on' : 'row'} onClick={() => open(p._id)}>
-                <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>
-                <span><b>{p.name}</b><small>{tab === 'Chats' ? p.last.text || 'Photo' : p.bio || 'Available'}</small></span>
-                <span className="meta">{p.last && <time>{time(p.last.createdAt)}</time>}{p.unread > 0 && <em>{p.unread}</em>}</span>
-              </button>
-            ))}
-            {!list.length && <p className="empty">{tab === 'Chats' ? 'Nothing here. Start a chat from People.' : 'No one found'}</p>}
-          </div>
-        </>}
-        {tab === 'Profile' && <form onSubmit={saveProfile}>
-          <label>Name<input name="name" defaultValue={user.name} required maxLength="40" /></label>
-          <label>About<input name="bio" defaultValue={user.bio} maxLength="160" /></label>
-          <label>Email<input value={user.email} readOnly /></label>
-          <button className="primary">Save</button>
-          <p>{note}</p>
-        </form>}
-        {tab === 'Settings' && <>
-          <button onClick={() => setDark(!dark)}>{dark ? 'Use light theme' : 'Use dark theme'}</button>
-          <div className="swatches">
-            {['#7c5cff', '#2563eb', '#0f9f7a', '#d9485f'].map(c => <button key={c} aria-label={'Accent ' + c} style={{ background: c }}
-              onClick={() => { setAccent(c); localStorage.setItem('accent', c); }} />)}
-          </div>
-          <button onClick={() => save(null)}>Log out</button>
-        </>}
-        <footer><b>{user.name}</b><small>Online</small></footer>
+          {tab !== 'You' && <>
+            <input placeholder="Search" value={query} onChange={e => setQuery(e.target.value)} />
+            {tab === 'Messages' && (<div className="chips">
+              {['All', 'Unread', 'Pinned'].map(f => <button key={f} className={f === filter ? 'on' : ''} onClick={() => setFilter(f)}>{f}</button>)}
+            </div>)}
+            <h2>{tab} <small>{list.length} {tab === 'People' ? 'people' : 'threads'}</small></h2>
+            <div className="list">
+              {list.map(p => (
+                <button key={p._id} className={p._id === activeId ? 'row on' : 'row'} onClick={() => open(p._id)}>
+                  {face(p)}
+                  <span className="who"><b>{p.name}{pins.includes(p._id) && <Icon name="Pin" />}</b><small>{tab === 'People' ? p.bio || 'Available' : p.last.text || 'Photo'}</small></span>
+                  <span className="meta">{p.last && <time>{time(p.last.createdAt)}</time>}{p.unread > 0 && <em>{p.unread}</em>}</span>
+                </button>
+              ))}
+              {!list.length && <p className="empty">{tab === 'People' ? 'No one found' : 'No chats here. Tap New chat.'}</p>}
+            </div>
+          </>}
+          {tab === 'You' && <>
+            <h2>Your profile</h2>
+            <form onSubmit={saveProfile}>
+              <label>Name<input name="name" defaultValue={user.name} required maxLength="40" /></label>
+              <label>Your vibe<input name="bio" defaultValue={user.bio} maxLength="160" placeholder="Matcha, free at 5…" /></label>
+              <button className="primary">Save</button>
+              <p>{note}</p>
+            </form>
+            <button onClick={() => { localStorage.setItem('theme', dark ? 'light' : 'dark'); setDark(!dark); }}>{dark ? 'Use light theme' : 'Use dark theme'}</button>
+            <button onClick={() => save(null)}>Log out</button>
+          </>}
+        </div>
+        {tab === 'Messages' && <button className="primary fab" onClick={() => go('People')}>New chat</button>}
+        <nav>
+          {['Messages', 'People', 'You'].map(t => <button key={t} className={t === tab ? 'on' : ''} onClick={() => go(t)}><Icon name={t} />{t}{t === 'Messages' && unread > 0 && ` (${unread})`}</button>)}
+        </nav>
       </aside>
       <main>
         {!active ? <p className="empty">Select a conversation</p> : <>
