@@ -1,0 +1,212 @@
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+async function api(path, token, method = 'GET', body) {
+  const r = await fetch(API + '/api' + path, {
+    method, body: body && JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) },
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+const ICONS = {
+  Chats: 'M4 5h16v11H9l-5 4z',
+  People: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 4-6 8-6s8 2 8 6',
+  Profile: 'M3 4h18v16H3zM9 12a2 2 0 100-4 2 2 0 000 4zM6 16h6M15 10h3M15 14h3',
+  Settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4',
+};
+const Icon = ({ name }) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[name]} /></svg>;
+
+export default function App() {
+  const [session, setSession] = useState(() => JSON.parse(localStorage.getItem('blushly') || 'null'));
+  const save = s => { s ? localStorage.setItem('blushly', JSON.stringify(s)) : localStorage.removeItem('blushly'); setSession(s); };
+  return session ? <Chat session={session} save={save} /> : <Auth save={save} />;
+}
+
+function Auth({ save }) {
+  const [isNew, setNew] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e) {
+    e.preventDefault();
+    try { save(await api(isNew ? '/register' : '/login', null, 'POST', Object.fromEntries(new FormData(e.target)))); }
+    catch (err) { setError(err.message); }
+  }
+  return (
+    <form className="card" onSubmit={submit}>
+      <h1>Blushly</h1><p>Sign in to your messages</p>
+      {isNew && <input name="name" placeholder="Your name" required />}
+      <input name="email" type="email" placeholder="you@example.com" required />
+      <input name="password" type="password" placeholder="Password (6+ characters)" minLength="6" required />
+      {error && <p role="alert">{error}</p>}
+      <button>{isNew ? 'Create account' : 'Log in'}</button>
+      <button type="button" className="link" onClick={() => { setNew(!isNew); setError(''); }}>
+        {isNew ? 'I already have an account' : 'New here? Sign up'}
+      </button>
+    </form>
+  );
+}
+
+function Chat({ session: { token, user }, save }) {
+  const [people, setPeople] = useState([]);
+  const [activeId, setActive] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [text, setText] = useState('');
+  const [query, setQuery] = useState('');
+  const [typing, setTyping] = useState(null);
+  const [tab, setTab] = useState('Chats');
+  const [note, setNote] = useState('');
+  const [filter, setFilter] = useState('All');
+  const [pins, setPins] = useState(() => JSON.parse(localStorage.getItem('pins-' + user._id) || '[]'));
+  const [accent, setAccent] = useState(() => localStorage.getItem('accent') || '#7c5cff');
+  const [dark, setDark] = useState(true);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  const socket = useRef(); const end = useRef(); const timer = useRef();
+  const active = people.find(p => p._id === activeId);
+  const fail = e => e.message === 'Please log in again' ? save(null) : setError(e.message);
+
+  useEffect(() => {
+    const s = io(API, { auth: { token } });
+    socket.current = s;
+    s.on('refresh', () => setTick(t => t + 1));
+    s.on('typing', id => {
+      setTyping(id); clearTimeout(timer.current);
+      timer.current = setTimeout(() => setTyping(null), 1500);
+    });
+    return () => s.disconnect();
+  }, [token]);
+
+  useEffect(() => {
+    let stale = false;
+    (async () => {
+      if (activeId) {
+        const m = await api('/messages/' + activeId, token);
+        if (!stale) setMessages(m);
+      }
+      const p = await api('/users', token);
+      if (!stale) setPeople(p);
+    })().catch(fail);
+    return () => { stale = true; };
+  }, [activeId, tick]);
+
+  useEffect(() => { end.current?.scrollIntoView(); }, [messages.length, activeId]);
+
+  async function send(e) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    try { await api('/messages/' + activeId, token, 'POST', { text }); setText(''); setError(''); }
+    catch (err) { fail(err); }
+  }
+  async function saveProfile(e) {
+    e.preventDefault();
+    try {
+      const u = await api('/me', token, 'PUT', Object.fromEntries(new FormData(e.target)));
+      save({ token, user: u }); setNote('Saved');
+    } catch (err) { fail(err); }
+  }
+
+  const open = id => { setMessages([]); setText(''); setError(''); setActive(id); };
+  const unread = people.reduce((n, p) => n + p.unread, 0);
+  const list = people.filter(p => (tab === 'People' || p.last) && p.name.toLowerCase().includes(query.toLowerCase()) && (tab !== 'Chats' || filter === 'All' || p.unread > 0));
+  const togglePin = id => {
+    const next = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
+    setPins(next); localStorage.setItem('pins-' + user._id, JSON.stringify(next));
+  };
+  const time = d => new Date(d).toLocaleDateString() === new Date().toLocaleDateString()
+    ? new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const day = d => new Date(d).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+  return (
+    <div style={{ '--accent': accent }} className={`app ${dark ? '' : 'light'} ${activeId ? 'open' : ''}`}>
+      <nav className="tabs">
+        <strong>B</strong>
+        {['Chats', 'People', 'Profile', 'Settings'].map(t => (
+          <button key={t} className={t === tab ? 'on' : ''} onClick={() => { setTab(t); setNote(''); setQuery(''); setActive(null); }}>
+            <Icon name={t} /><span>{t}</span>{t === 'Chats' && unread > 0 && <em>{unread}</em>}
+          </button>
+        ))}
+      </nav>
+      <aside>
+        <h2>{tab === 'Chats' ? 'Blushly' : tab}</h2>
+        {(tab === 'Chats' || tab === 'People') && <>
+          <input placeholder="Search" value={query} onChange={e => setQuery(e.target.value)} />
+          {tab === 'Chats' && <>
+            {people.some(p => pins.includes(p._id)) && <div className="pins">
+              {people.filter(p => pins.includes(p._id)).map(p => (
+                <button key={p._id} onClick={() => open(p._id)}>
+                  <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>{p.name.split(' ')[0]}
+                </button>
+              ))}
+            </div>}
+            <div className="chips">
+              {['All', 'Unread'].map(f => <button key={f} className={f === filter ? 'on' : ''} onClick={() => setFilter(f)}>{f}</button>)}
+            </div>
+          </>}
+          <div className="list">
+            {list.map(p => (
+              <button key={p._id} className={p._id === activeId ? 'row on' : 'row'} onClick={() => open(p._id)}>
+                <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>
+                <span><b>{p.name}</b><small>{tab === 'Chats' ? p.last.text : p.bio || 'Available'}</small></span>
+                <span className="meta">{p.last && <time>{time(p.last.createdAt)}</time>}{p.unread > 0 && <em>{p.unread}</em>}</span>
+              </button>
+            ))}
+            {!list.length && <p className="empty">{tab === 'Chats' ? 'Nothing here. Start a chat from People.' : 'No one found'}</p>}
+          </div>
+        </>}
+        {tab === 'Profile' && <form onSubmit={saveProfile}>
+          <label>Name<input name="name" defaultValue={user.name} required maxLength="40" /></label>
+          <label>About<input name="bio" defaultValue={user.bio} maxLength="160" /></label>
+          <label>Email<input value={user.email} readOnly /></label>
+          <button className="primary">Save</button>
+          <p>{note}</p>
+        </form>}
+        {tab === 'Settings' && <>
+          <button onClick={() => setDark(!dark)}>{dark ? 'Use light theme' : 'Use dark theme'}</button>
+          <div className="swatches">
+            {['#7c5cff', '#2563eb', '#0f9f7a', '#d9485f'].map(c => <button key={c} aria-label={'Accent ' + c} style={{ background: c }}
+              onClick={() => { setAccent(c); localStorage.setItem('accent', c); }} />)}
+          </div>
+          <button onClick={() => save(null)}>Log out</button>
+        </>}
+        <footer><b>{user.name}</b><small>Online</small></footer>
+      </aside>
+      <main>
+        {!active ? <p className="empty">Select a conversation</p> : <>
+          <header>
+            <button className="back" onClick={() => setActive(null)}>Back</button>
+            <span><b>{active.name}</b><small>{typing === activeId ? 'typing…' : active.online ? 'online' : 'offline'}</small></span>
+            <button className="pin" onClick={() => togglePin(active._id)}>{pins.includes(active._id) ? 'Unpin' : 'Pin'}</button>
+          </header>
+          <section>
+            {messages.map((m, n) => {
+              const mine = m.from === user._id;
+              return <Fragment key={m._id}>
+                {(n === 0 || day(m.createdAt) !== day(messages[n - 1].createdAt)) && <div className="day">{day(m.createdAt)}</div>}
+                <div className={mine ? 'msg mine' : 'msg'}>
+                  {m.text}
+                  <small>
+                    {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {mine && (m.read ? ' · Read' : ' · Sent')}
+                    <button onClick={() => navigator.clipboard.writeText(m.text)}>Copy</button>
+                    {mine && <button onClick={() => api('/messages/' + m._id, token, 'DELETE').catch(fail)}>Delete</button>}
+                  </small>
+                </div>
+              </Fragment>;
+            })}
+            <div ref={end} />
+          </section>
+          {error && <p role="alert">{error}</p>}
+          <form className="send" onSubmit={send}>
+            <input value={text} maxLength="2000" placeholder="Write a message"
+              onChange={e => { setText(e.target.value); socket.current.emit('typing', activeId); }} />
+            <button className="primary">Send</button>
+          </form>
+        </>}
+      </main>
+    </div>
+  );
+}
