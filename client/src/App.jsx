@@ -54,6 +54,7 @@ function Chat({ session: { token, user }, save }) {
   const [activeId, setActive] = useState(null);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
+  const [editing, setEditing] = useState(null);
   const [query, setQuery] = useState('');
   const [typing, setTyping] = useState(null);
   const [tab, setTab] = useState('Chats');
@@ -92,13 +93,33 @@ function Chat({ session: { token, user }, save }) {
     return () => { stale = true; };
   }, [activeId, tick]);
 
+  useEffect(() => { setEditing(null); setText(''); }, [activeId]);
   useEffect(() => { end.current?.scrollIntoView(); }, [messages.length, activeId]);
 
   async function send(e) {
     e.preventDefault();
     if (!text.trim()) return;
-    try { await api('/messages/' + activeId, token, 'POST', { text }); setText(''); setError(''); }
+    try {
+      await api('/messages/' + (editing || activeId), token, editing ? 'PUT' : 'POST', { text });
+      setText(''); setEditing(null); setError('');
+    }
     catch (err) { fail(err); }
+  }
+  async function sendPhoto(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const img = await createImageBitmap(file);
+      const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = img.width * scale; c.height = img.height * scale;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      await api('/messages/' + activeId, token, 'POST', { image: c.toDataURL('image/jpeg', 0.7) });
+      setError('');
+    } catch (err) { fail(err); }
   }
   async function saveProfile(e) {
     e.preventDefault();
@@ -150,7 +171,7 @@ function Chat({ session: { token, user }, save }) {
             {list.map(p => (
               <button key={p._id} className={p._id === activeId ? 'row on' : 'row'} onClick={() => open(p._id)}>
                 <span className="avatar">{p.name[0].toUpperCase()}{p.online && <i />}</span>
-                <span><b>{p.name}</b><small>{tab === 'Chats' ? p.last.text : p.bio || 'Available'}</small></span>
+                <span><b>{p.name}</b><small>{tab === 'Chats' ? p.last.text || 'Photo' : p.bio || 'Available'}</small></span>
                 <span className="meta">{p.last && <time>{time(p.last.createdAt)}</time>}{p.unread > 0 && <em>{p.unread}</em>}</span>
               </button>
             ))}
@@ -187,11 +208,14 @@ function Chat({ session: { token, user }, save }) {
               return <Fragment key={m._id}>
                 {(n === 0 || day(m.createdAt) !== day(messages[n - 1].createdAt)) && <div className="day">{day(m.createdAt)}</div>}
                 <div className={mine ? 'msg mine' : 'msg'}>
+                  {m.image && <img src={m.image} alt="Shared photo" onLoad={() => end.current?.scrollIntoView()} />}
                   {m.text}
                   <small>
                     {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {m.edited && ' · Edited'}
                     {mine && (m.read ? ' · Read' : ' · Sent')}
-                    <button onClick={() => navigator.clipboard.writeText(m.text)}>Copy</button>
+                    {m.text && <button onClick={() => navigator.clipboard.writeText(m.text)}>Copy</button>}
+                    {mine && m.text && <button onClick={() => { setEditing(m._id); setText(m.text); }}>Edit</button>}
                     {mine && <button onClick={() => api('/messages/' + m._id, token, 'DELETE').catch(fail)}>Delete</button>}
                   </small>
                 </div>
@@ -201,9 +225,12 @@ function Chat({ session: { token, user }, save }) {
           </section>
           {error && <p role="alert">{error}</p>}
           <form className="send" onSubmit={send}>
+            {editing
+              ? <button type="button" onClick={() => { setEditing(null); setText(''); }}>Cancel</button>
+              : <label className="attach">Photo<input type="file" accept="image/*" hidden onChange={sendPhoto} /></label>}
             <input value={text} maxLength="2000" placeholder="Write a message"
               onChange={e => { setText(e.target.value); socket.current.emit('typing', activeId); }} />
-            <button className="primary">Send</button>
+            <button className="primary">{editing ? 'Save' : 'Send'}</button>
           </form>
         </>}
       </main>
