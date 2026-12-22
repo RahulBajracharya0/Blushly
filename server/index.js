@@ -20,12 +20,14 @@ const User = model('User', new Schema({
 const Message = model('Message', new Schema({
   from: { type: Schema.Types.ObjectId, ref: 'User', index: true },
   to: { type: Schema.Types.ObjectId, ref: 'User', index: true },
-  text: { type: String, required: true, maxlength: 2000 },
+  text: { type: String, default: '', maxlength: 2000 },
+  image: String,
+  edited: Boolean,
   read: { type: Boolean, default: false },
 }, { timestamps: true }));
 
 const app = express();
-app.use(cors({ origin: CLIENT_URL }), express.json({ limit: '20kb' }));
+app.use(cors({ origin: CLIENT_URL }), express.json({ limit: '600kb' }));
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: CLIENT_URL } });
 
@@ -75,7 +77,7 @@ app.get('/api/users', auth, wrap(async (req, res) => {
   const list = await Promise.all(users.map(async u => ({
     ...u,
     online: io.sockets.adapter.rooms.has(String(u._id)),
-    last: await Message.findOne({ $or: [{ from: req.uid, to: u._id }, { from: u._id, to: req.uid }] }).sort('-createdAt').lean(),
+    last: await Message.findOne({ $or: [{ from: req.uid, to: u._id }, { from: u._id, to: req.uid }] }).sort('-createdAt').select('-image').lean(),
     unread: await Message.countDocuments({ from: u._id, to: req.uid, read: false }),
   })));
   res.json(list.sort((a, b) => (b.last?.createdAt || 0) - (a.last?.createdAt || 0)));
@@ -90,11 +92,22 @@ app.get('/api/messages/:id', auth, wrap(async (req, res) => {
 }));
 app.post('/api/messages/:id', auth, wrap(async (req, res) => {
   const text = String(req.body.text || '').trim().slice(0, 2000);
-  if (!text || !isValidObjectId(req.params.id) || !(await User.exists({ _id: req.params.id })))
+  const { image } = req.body;
+  if (image !== undefined && !(typeof image === 'string' && image.length < 500000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)))
+    return res.status(400).json({ error: 'That photo is too large or not supported' });
+  if ((!text && !image) || !isValidObjectId(req.params.id) || !(await User.exists({ _id: req.params.id })))
     return res.status(400).json({ error: 'Cannot send that message' });
-  const msg = await Message.create({ from: req.uid, to: req.params.id, text });
+  const msg = await Message.create({ from: req.uid, to: req.params.id, text, image });
   io.to(req.params.id).to(req.uid).emit('refresh');
   res.json(msg);
+}));
+app.put('/api/messages/:id', auth, wrap(async (req, res) => {
+  const text = String(req.body.text || '').trim().slice(0, 2000);
+  if (!text || !isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Cannot edit that message' });
+  const m = await Message.findOneAndUpdate({ _id: req.params.id, from: req.uid }, { text, edited: true });
+  if (!m) return res.status(404).json({ error: 'Message not found' });
+  io.to(String(m.to)).to(req.uid).emit('refresh');
+  res.json({ ok: true });
 }));
 app.delete('/api/messages/:id', auth, wrap(async (req, res) => {
   if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Bad id' });
