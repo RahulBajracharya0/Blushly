@@ -181,7 +181,7 @@ function Chat({ session: { token, user }, save }) {
             {tab === 'Messages' && (<div className="chips">
               {['All', 'Unread', 'Pinned'].map(f => <button key={f} className={f === filter ? 'on' : ''} onClick={() => setFilter(f)}>{f}</button>)}
             </div>)}
-            <h2>{tab} <small>{list.length} {tab === 'People' ? 'people' : 'threads'}</small></h2>
+            <h2>{tab} <small>{list.length} {tab === 'People' ? 'people' : list.length === 1 ? 'thread' : 'threads'}</small></h2>
             <div className="list">
               {list.map(p => (
                 <button key={p._id} className={p._id === activeId ? 'row on' : 'row'} onClick={() => open(p._id)}>
